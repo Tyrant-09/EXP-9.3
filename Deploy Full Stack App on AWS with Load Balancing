@@ -1,0 +1,77 @@
+name: Deploy Full Stack App to AWS with Load Balancer
+
+on:
+  push:
+    branches: [ "main" ]  # Trigger on main branch pushes
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1️⃣ Checkout code
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2️⃣ Set up Node.js for build
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      # 3️⃣ Install & Build Backend
+      - name: Install & Build Backend
+        working-directory: ./backend
+        run: |
+          npm install
+          npm test --if-present
+          npm run build --if-present
+
+      # 4️⃣ Install & Build Frontend
+      - name: Install & Build Frontend
+        working-directory: ./frontend
+        run: |
+          npm install
+          npm test --if-present
+          npm run build
+
+      # 5️⃣ Deploy Backend to AWS EC2 Instances
+      - name: Deploy Backend to AWS EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.AWS_EC2_BACKEND_HOSTS }}
+          username: ${{ secrets.AWS_EC2_USER }}
+          key: ${{ secrets.AWS_EC2_SSH_KEY }}
+          script: |
+            cd /home/${{ secrets.AWS_EC2_USER }}/app
+            git pull origin main
+            cd backend
+            npm install
+            pm2 restart all || pm2 start server.js --name backend --time
+
+      # 6️⃣ Deploy Frontend to AWS EC2 or S3
+      - name: Deploy Frontend to EC2 (Nginx)
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.AWS_EC2_FRONTEND_HOST }}
+          username: ${{ secrets.AWS_EC2_USER }}
+          key: ${{ secrets.AWS_EC2_SSH_KEY }}
+          source: "./frontend/build/*"
+          target: "/var/www/html/"
+
+      # (Optional) Frontend Deployment to S3 Bucket
+      # - name: Deploy Frontend to S3
+      #   uses: jakejarvis/s3-sync-action@master
+      #   with:
+      #     args: --delete
+      #   env:
+      #     AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+      #     AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      #     AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      #     AWS_REGION: "us-east-1"
+      #     SOURCE_DIR: "frontend/build"
+
+      # 7️⃣ Verify Application Load Balancer Health
+      - name: Verify Load Balancer Health
+        run: |
+          curl -I http://${{ secrets.ALB_DNS_NAME }}
